@@ -837,7 +837,7 @@ table.grid-table {
       </div>
     </div>
     <div class="topbar-actions">
-      <span id="serverStatus" class="server-status">本地模式</span>
+      <span id="serverStatus" class="server-status">正在连接云端…</span>
       <a class="btn ghost" href="https://docs.qq.com/form/page/DRmRjZkp6VVNDVVpQ" target="_blank" rel="noopener noreferrer" title="打开腾讯文档意见反馈问卷"><i data-lucide="message-square"></i><span>意见反馈</span></a>
       <input id="globalSearch" class="input" style="width:220px" placeholder="搜索竞聘人员 / 面试官 / 中心">
       <button class="btn primary" data-action="add-session"><i data-lucide="plus"></i>新增竞聘</button>
@@ -2707,8 +2707,21 @@ window.SEED_DATA = {
     setSupabaseStatus(statusText, "var(--rose)");
   }
 
+  async function fetchWithTimeout(resource, options = {}, timeoutMs = 12000) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(resource, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error("云端请求超时，正在自动重试");
+      throw err;
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
   async function supabaseFetchState() {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/state?select=data,updated_at&id=eq.1`, {
+    const res = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/state?select=data,updated_at&id=eq.1`, {
       cache: "no-store",
       headers: {
         apikey: SUPABASE_KEY,
@@ -2734,7 +2747,7 @@ window.SEED_DATA = {
       do {
         supabaseSaveQueued = false;
         const snapshot = deepClone(state);
-        const res = await fetch(`${SUPABASE_URL}/rest/v1/state?on_conflict=id`, {
+        const res = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/state?on_conflict=id`, {
           method: "POST",
           cache: "no-store",
           headers: {
@@ -5442,6 +5455,7 @@ window.SEED_DATA = {
   }
 
   async function initSupabaseMode() {
+    setSupabaseStatus("正在连接云端…", "var(--muted)");
     try {
       const row = await supabaseFetchState();
       if (!row || !row.data || !row.data.departments || !row.data.sessions) {
@@ -5459,7 +5473,7 @@ window.SEED_DATA = {
     } catch (err) {
       console.warn("Supabase 连接失败，使用本地模式", err);
       serverMode = false;
-      setSupabaseStatus("云端连接失败 · 修改仅保存在本机", "var(--rose)", err.message || String(err));
+      setSupabaseStatus("云端暂时不可用 · 本地副本已保留，正在重试", "var(--rose)", err.message || String(err));
     } finally {
       supabaseInitialized = true;
       if (!supabasePollTimer) supabasePollTimer = setInterval(pollSupabaseState, 2000);
@@ -5500,7 +5514,7 @@ window.SEED_DATA = {
       setSupabaseStatus("云端同步正常 · 自动更新", "var(--green)");
     } catch (err) {
       serverMode = false;
-      setSupabaseStatus("云端同步中断 · 本机副本已保留", "var(--rose)", err.message || String(err));
+      setSupabaseStatus("云端同步中断 · 本地副本已保留，正在重试", "var(--rose)", err.message || String(err));
       const signature = err.message || String(err);
       if (signature !== supabaseLastError) console.warn("Supabase 同步失败", err);
       supabaseLastError = signature;
@@ -5536,6 +5550,13 @@ window.SEED_DATA = {
   markPassedSessions();
   saveState();
   setView("dashboard");
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && SUPABASE_URL && SUPABASE_KEY) pollSupabaseState();
+  });
+  window.addEventListener("online", () => {
+    if (SUPABASE_URL && SUPABASE_KEY) pollSupabaseState();
+  });
+
   initServerMode();
   window.addEventListener("beforeunload", () => {
     if (serverSaveTimer) {

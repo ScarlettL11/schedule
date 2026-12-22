@@ -1773,7 +1773,7 @@ window.SEED_DATA = {
   }
 
   function todayIso() {
-    return dateKey(new Date());
+    return new Date(Date.now() + 28800000).toISOString().slice(0, 10);
   }
 
   function fmtDateCn(value) {
@@ -1863,23 +1863,27 @@ window.SEED_DATA = {
   function sessionIsPassed(session) {
     const d = parseDate(session.date);
     if (!d) return false;
-    const today = new Date();
-    const sessionDay = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    const todayDay = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    if (sessionDay < todayDay) return true;
-    if (sessionDay > todayDay) return false;
-    const endPart = (session.time || "").split("-")[1] || "";
-    const match = endPart.trim().match(/^(\d{1,2}):(\d{2})$/);
-    if (!match) return false;
-    const endHour = Number(match[1]);
-    const endMinute = Number(match[2]);
-    return today.getHours() > endHour || (today.getHours() === endHour && today.getMinutes() >= endMinute);
+    const end = (session.time || "").split(/[-–—]/)[1]?.trim() || "23:59";
+    return session.date < todayIso() || (session.date === todayIso() &&
+      Date.now() >= Date.parse(session.date + "T" + end.padStart(5, "0") + ":00+08:00"));
   }
+
+  function correctFutureStatus(s) {
+    if (s.date > todayIso()) { s.status = "待安排"; delete s.manualPendingDate; }
+  }
+
+  document.addEventListener("change", e => {
+    if (e.target.id !== "sesDate") return;
+    const field = $("#sesStatus");
+    const future = e.target.value > todayIso();
+    field.disabled = future;
+    if (future) field.value = "待安排";
+  }, true);
 
   function markPassedSessions() {
     let changed = false;
     for (const session of state.sessions || []) {
-      if (session.status !== "待安排" || !sessionIsPassed(session)) continue;
+      if (session.status !== "待安排" || session.manualPendingDate === session.date || !sessionIsPassed(session)) continue;
       session.status = "已开展";
       changed = true;
     }
@@ -2567,6 +2571,7 @@ window.SEED_DATA = {
       x.formConfirmed = x.formConfirmed === true;
       x.ticketReady = x.ticketReady === true;
       x.locked = x.locked === true;
+      correctFutureStatus(x);
       if (x.status === "已开展") {
         x.notified = true;
         x.formConfirmed = true;
@@ -2664,7 +2669,7 @@ window.SEED_DATA = {
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (error) { console.warn("缓存不可用", error); }
       const el = $("#saveState");
       if (el) {
         el.textContent = "已保存";
@@ -2711,7 +2716,9 @@ window.SEED_DATA = {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(resource, { ...options, signal: controller.signal });
+      const response = await fetch(resource, { ...options, signal: controller.signal });
+      const body = await response.text();
+      return { ok: response.ok, status: response.status, text: async () => body, json: async () => JSON.parse(body) };
     } catch (err) {
       if (controller.signal.aborted) throw new Error("云端请求超时，正在自动重试");
       throw err;
@@ -2742,6 +2749,7 @@ window.SEED_DATA = {
       while (supabaseSaveInFlight) await new Promise((resolve) => setTimeout(resolve, 20));
       return serverMode;
     }
+    writeVersion++;
     supabaseSaveInFlight = true;
     try {
       do {
@@ -2778,7 +2786,7 @@ window.SEED_DATA = {
 
   function saveStateNow() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (error) { console.warn("缓存不可用", error); }
     } catch (err) {
       console.warn("本地保存失败", err);
     }
@@ -3412,7 +3420,7 @@ window.SEED_DATA = {
     const weekCount = sessions.filter((s) => s.date >= weekStart && s.date <= weekEnd).length;
     const pendingConfirm = sessions.filter((s) => sessionProgress(s).label === "待确认").length;
     const pendingNotice = sessions.filter((s) => sessionProgress(s).label === "待通知").length;
-    const overviewSessions = sortSessions(sessions.filter((s) => s.status === "待安排" && !sessionIsPassed(s)));
+    const overviewSessions = sortSessions(sessions.filter((s) => s.status === "待安排" && (!sessionIsPassed(s) || s.manualPendingDate === s.date)));
 
     const recentCards = overviewSessions.length ? overviewSessions.map((s) => {
       const progress = sessionProgress(s);
@@ -4218,7 +4226,7 @@ window.SEED_DATA = {
               </div>
               <div class="field">
                 <label>状态</label>
-                <select class="select" id="sesStatus">
+                <select class="select" id="sesStatus" ${session.date > todayIso() ? "disabled" : ""}>
                   <option value="待安排" ${session.status === "待安排" ? "selected" : ""}>待开展</option>
                   <option value="已开展" ${session.status === "已开展" ? "selected" : ""}>已开展</option>
                   <option value="已取消" ${session.status === "已取消" ? "selected" : ""}>已取消</option>
@@ -4308,6 +4316,7 @@ window.SEED_DATA = {
     draftSession.location = $("#sesLocation")?.value.trim() || "";
     draftSession.candidates = $("#sesCandidates")?.value || "";
     draftSession.status = $("#sesStatus")?.value || draftSession.status;
+    correctFutureStatus(draftSession);
     draftSession.hostId = $("#sesHost")?.value || null;
     draftSession.notified = $("#sesNotified")?.checked === true;
     draftSession.formConfirmed = $("#sesFormConfirmed")?.checked === true;
@@ -4329,6 +4338,9 @@ window.SEED_DATA = {
     session.meetingUrl = $("#sesMeetingUrl")?.value.trim() || "";
     session.location = $("#sesLocation")?.value.trim() || "";
     session.status = $("#sesStatus").value;
+    correctFutureStatus(session);
+    if (session.status === "待安排" && sessionIsPassed(session)) session.manualPendingDate = session.date;
+    else delete session.manualPendingDate;
     session.candidates = $("#sesCandidates").value;
     session.notified = $("#sesNotified")?.checked === true;
     session.formConfirmed = $("#sesFormConfirmed")?.checked === true;
@@ -5454,6 +5466,18 @@ window.SEED_DATA = {
     }
   }
 
+  let readFailures = 0, retryAfter = 0, writeVersion = 0;
+  function readFailed(err) {
+    readFailures++;
+    retryAfter = Date.now() + Math.min(30000, 2000 * 2 ** Math.min(4, readFailures - 1));
+    if (!serverMode || readFailures >= 3) {
+      serverMode = false;
+      setSupabaseStatus(localEditsWhileDisconnected ? "修改未同步" : "离线 · 仅本机可见", "var(--muted)", err.message);
+    } else {
+      setSupabaseStatus("上次同步成功", "var(--muted)");
+    }
+  }
+
   async function initSupabaseMode() {
     setSupabaseStatus("正在连接云端…", "var(--muted)");
     try {
@@ -5466,29 +5490,32 @@ window.SEED_DATA = {
       localEditsWhileDisconnected = false;
       const identityMigrationNeeded = JSON.stringify(row.data) !== JSON.stringify(state);
       const elapsedSessionsUpdated = markPassedSessions();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (error) { console.warn("缓存不可用", error); }
       if (elapsedSessionsUpdated || identityMigrationNeeded) saveStateNow();
       renderCurrentView();
       setSupabaseStatus("云端同步正常 · 自动更新", "var(--green)");
     } catch (err) {
       console.warn("Supabase 连接失败，使用本地模式", err);
-      serverMode = false;
-      setSupabaseStatus("云端暂时不可用 · 本地副本已保留，正在重试", "var(--rose)", err.message || String(err));
+      readFailed(err);
     } finally {
       supabaseInitialized = true;
       if (!supabasePollTimer) supabasePollTimer = setInterval(pollSupabaseState, 2000);
     }
   }
 
-  async function pollSupabaseState() {
+  async function pollSupabaseState(force = false) {
+    if (!supabaseInitialized || (!force && Date.now() < retryAfter)) return;
     if (!SUPABASE_URL || !SUPABASE_KEY || supabasePolling || supabaseSaveInFlight || serverSaveTimer || document.hidden) return;
     if (document.getElementById("modalRoot").innerHTML || isEditing()) return;
+    const version = writeVersion;
     supabasePolling = true;
     try {
       const row = await supabaseFetchState();
       if (!row || !row.data || !row.data.departments || !row.data.sessions) {
         throw new Error("Supabase 返回的数据缺少有效排班内容");
       }
+      if (version !== writeVersion || serverSaveTimer || isEditing() || $("#modalRoot").innerHTML) return;
+      readFailures = retryAfter = 0;
       const remote = row.data;
       if (!serverMode && localEditsWhileDisconnected) {
         // Keep the offline draft under a separate key before restoring the shared cloud state.
@@ -5506,15 +5533,14 @@ window.SEED_DATA = {
         const identityMigrationNeeded = JSON.stringify(remote) !== JSON.stringify(state);
         const elapsedSessionsUpdated = markPassedSessions();
         syncOpenDepts();
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (error) { console.warn("缓存不可用", error); }
         if (elapsedSessionsUpdated || identityMigrationNeeded) saveStateNow();
         renderCurrentView();
       }
       supabaseLastError = "";
       setSupabaseStatus("云端同步正常 · 自动更新", "var(--green)");
     } catch (err) {
-      serverMode = false;
-      setSupabaseStatus("云端同步中断 · 本地副本已保留，正在重试", "var(--rose)", err.message || String(err));
+      readFailed(err);
       const signature = err.message || String(err);
       if (signature !== supabaseLastError) console.warn("Supabase 同步失败", err);
       supabaseLastError = signature;
@@ -5551,10 +5577,10 @@ window.SEED_DATA = {
   saveState();
   setView("dashboard");
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && SUPABASE_URL && SUPABASE_KEY) pollSupabaseState();
+    if (!document.hidden && SUPABASE_URL && SUPABASE_KEY) pollSupabaseState(true);
   });
   window.addEventListener("online", () => {
-    if (SUPABASE_URL && SUPABASE_KEY) pollSupabaseState();
+    if (SUPABASE_URL && SUPABASE_KEY) pollSupabaseState(true);
   });
 
   initServerMode();

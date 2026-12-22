@@ -2164,8 +2164,20 @@ window.SEED_DATA = {
     return person.role === "中心负责人" ? "head" : person.role === "助理" ? "assistant" : null;
   }
 
-  function pickPersonForDeptRole(dept, session, excludedIds, wantedRole) {
+  function planningStats(session) {
     const stats = computeStats(true);
+    for (const item of pendingSessionsBefore(session)) {
+      const ids = new Set((item.interviewers || []).map(iv => iv.personId).filter(Boolean));
+      if (!ids.size) continue;
+      for (const id of Object.keys(stats.consec)) {
+        stats.consec[id] = ids.has(id) ? stats.consec[id] + 1 : 0;
+      }
+    }
+    return stats;
+  }
+
+  function pickPersonForDeptRole(dept, session, excludedIds, wantedRole) {
+    const stats = planningStats(session);
     const pendingAssignments = pendingPersonAssignmentCountsBefore(session);
     const lastReserved = new Set((pendingSessionsBefore(session).slice(-1)[0]?.interviewers || []).map(iv => iv.personId));
     const maxDefault = state.settings.maxConsecutivePerPerson || 1;
@@ -2173,6 +2185,7 @@ window.SEED_DATA = {
       if (!personAvailable(p, session.date)) return false;
       if (excludedIds.has(p.id)) return false;
       if (wantedRole && roleType(p) !== wantedRole) return false;
+      if ((stats.consec[p.id] || 0) >= (p.maxConsecutive || maxDefault)) return false;
       return true;
     });
     if (!candidates.length) return null;
@@ -2229,7 +2242,7 @@ window.SEED_DATA = {
     const deptIndexMap = new Map(ordered.map((d, i) => [d.id, i]));
     const excludedDeptSet = new Set(excludedDeptIds || []);
     const excludedPersons = excludedPersonIds || new Set();
-    const stats = computeStats(true);
+    const stats = planningStats(session);
     const selected = [];
     const headQuota = state.settings.headsPerSession || 2;
     const assistantQuota = state.settings.assistantsPerSession || 3;
@@ -2311,10 +2324,8 @@ window.SEED_DATA = {
         if (person) {
           const consec = stats.consec[person.id] || 0;
           const limit = person.maxConsecutive || state.settings.maxConsecutivePerPerson || 1;
-          const hasAlternative = dept.people.some((p) =>
-            p.id !== person.id && personAvailable(p, session.date) && !avoidPersons.has(p.id) && roleType(p) === role
-          );
-          if (!lastDept.size && consec >= limit && !hasAlternative) {
+
+          if (consec >= limit) {
             if (warnings) warnings.push(`${person.name}（${dept.shortName}）已连续参与，本轮先跳过`);
             continue;
           }
@@ -3352,9 +3363,9 @@ window.SEED_DATA = {
         const reader = new FileReader();
         reader.onload = () => {
           const imageUrl = reader.result;
-          const body = copyNoticeText.split("\n").map((line) => line === "[图片]"
-            ? `<img src="${imageUrl}" alt="场次概览" style="max-width:100%;height:auto;vertical-align:middle">`
-            : esc(line)).join("<br>");
+          const body = copyNoticeText.split("[图片]").map(part =>
+            part.trim().split(/\r?\n/).map(line => esc(line.trim())).filter(Boolean).join("<br>")
+          ).join(`<img src="${imageUrl}" alt="场次概览" style="display:block;margin:0;padding:0;max-width:100%;height:auto">`);
           resolve(new Blob([`<meta charset="utf-8"><div>${body}</div>`], { type: "text/html" }));
         };
         reader.onerror = reject;

@@ -678,7 +678,7 @@ table.grid-table {
 .slot-list { display: flex; flex-direction: column; gap: 10px; }
 .slot-row {
   display: grid;
-  grid-template-columns: 150px minmax(150px, 1fr) minmax(150px, 1fr) auto;
+  grid-template-columns: 158px minmax(120px, 1fr) minmax(120px, 1fr) auto;
   gap: 10px;
   align-items: center;
   padding: 10px;
@@ -804,7 +804,7 @@ table.grid-table {
   .roster-board { grid-template-columns: 1fr; }
   .topbar { flex-wrap: wrap; height: auto; padding: 10px 14px; }
   .person-row { grid-template-columns: 1fr 1fr; }
-  .slot-row { grid-template-columns: 40px 1fr; }
+  .slot-row { grid-template-columns: minmax(0,1fr) auto; } .slot-row > div:first-child,.slot-row > .slot-dept { grid-column:1/-1; }
   .roster-page { height: auto; min-height: 0; }
 }
 
@@ -2083,7 +2083,7 @@ window.SEED_DATA = {
 
   function countsForPlanning(item, session) {
     if (item.id === session?.id || item.status === "已取消") return false;
-    if (item.status === "待安排" && session === draftSession && selectedSessionId === "new") return true;
+    if (item.status === "待安排" && session?.id === draftSession?.id && selectedSessionId === "new") return true;
     return sessionComesBefore(item, session);
   }
 
@@ -2775,6 +2775,98 @@ window.SEED_DATA = {
     return rows[0] || null;
   }
 
+
+  let cloudBaseRow, restoreLabel = "";
+  function bareData(data) {
+    const {changeHistory, ...rest} = data;
+    return rest;
+  }
+  function canonical(x) {
+    return JSON.stringify(x, (_,v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])) : v);
+  }
+  function operatorName() {
+    try {
+      return localStorage.getItem("schedule-operator") || "设备 " + (localStorage.getItem("schedule-device") || (()=>{ const code=uid("d").slice(-6);localStorage.setItem("schedule-device",code);return code; })());
+    } catch {return "未命名设备";}
+  }
+  function describeChange(prev,next) {
+    const changes=[];
+    for(const [key,title] of [["sessions","场次"],["departments","中心名单"],["hosts","主持人"]]){
+      const before=new Map((prev[key]||[]).map(x=>[x.id,x]));
+      const after=new Map((next[key]||[]).map(x=>[x.id,x]));
+      for(const id of new Set([...before.keys(),...after.keys()])){
+        const x=before.get(id), y=after.get(id), row=y||x;
+        if(canonical(x)===canonical(y))continue;
+        const fields=x&&y?Object.entries({date:"日期",time:"时间",hostId:"主持人",interviewers:"面试官",status:"状态",notified:"通知",location:"地点",people:"人员",enabled:"启用状态",note:"备注",mode:"形式",meetingUrl:"会议链接"}).filter(([k])=>canonical(x[k])!==canonical(y[k])).map(([,v])=>v):[];
+        changes.push((!x?"新增":!y?"删除":"更新")+title+" "+(row.date?row.date+" "+row.time:row.name)+(fields.length?" · "+fields.join("、"):""));
+      }
+    }
+    return changes.join("；") || "更新设置或轮值数据";
+  }
+  function openHistory(){
+    const entries=state.changeHistory||[];
+    let offline;
+    try {offline=JSON.parse(localStorage.getItem(STORAGE_KEY+"-unsynced"));} catch {}
+    openModal(`<div class="modal-backdrop"><div class="modal" style="width:700px"><div class="modal-head"><h2>操作记录与备份</h2><button class="btn ghost" data-action="close-modal">关闭</button></div><div class="modal-body">
+    <div class="toolbar">本机署名 <button class="btn small" id="operatorLabel">${esc(operatorName())} · 修改</button><div class="spacer"></div><button class="btn" id="downloadCurrent">下载当前数据</button></div>
+    ${offline?.data?'<button class="btn small" id="downloadOffline">下载本机未同步草稿</button>':""}<p class="sub">保留最近 10 次云端变更前的完整数据。恢复将影响所有人。</p>
+    ${entries.map((e,i)=>`<div style="border-top:1px solid var(--border);padding:14px 0"><div class="sub">${esc(new Date(e.at).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai"}))} · ${esc(e.actor)}</div><div style="margin:6px 0">${esc(e.summary)}</div><button class="btn small" data-backup="${i}">下载变更前备份</button> <button class="btn small" data-restore="${i}">恢复到变更前</button></div>`).join("")||'<div class="empty">暂无操作记录</div>'}</div></div></div>`);
+    $("#operatorLabel").onclick=()=>{const name=prompt("本机操作署名（自行填写）",operatorName())?.trim();if(name){localStorage.setItem("schedule-operator",name.slice(0,24));openHistory();}};
+    const exportData=(data,label)=>downloadFile("竞聘备份-"+label+".json",JSON.stringify(bareData(data),null,2),"application/json");
+    if(offline?.data) $("#downloadOffline").onclick=()=>exportData(offline.data,"草稿-"+Date.parse(offline.savedAt));
+    $("#downloadCurrent").onclick=()=>exportData(state,Date.now());
+    $("[data-backup]").forEach(b=>b.onclick=()=>{const e=entries[b.dataset.backup];exportData(e.before,Date.parse(e.at));});
+    $("[data-restore]").forEach(b=>b.onclick=async()=>{
+      const entry=entries[b.dataset.restore];
+      if(!serverMode||supabaseSaveInFlight||serverSaveTimer)return showToast("请等云端同步正常后再恢复","warn");
+      if(!confirm("恢复到“"+entry.summary+"”之前？将替换所有人的排班和设置，当前版本会自动备份。"))return;
+      const original=state;
+      state=normalizeState(deepClone(entry.before));
+      markPassedSessions();
+      restoreLabel="恢复备份 "+entry.at;
+      closeModal();
+      const ok=await saveToSupabase();
+      restoreLabel="";
+      if(!ok)state=original;
+      try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}catch{}
+      syncOpenDepts();renderCurrentView();
+      if(ok)showToast("已恢复到所选版本","ok");
+    });
+  }
+
+
+  function panelHelp(button,replace){
+    const row=button.closest(".slot-row"), sel=$(".slot-person",row), deptSel=$(".slot-dept",row);
+    const person=findPerson(sel.value), dept=findDept(deptSel.value);
+    const session=selectedSessionId==="new"?draftSession:state.sessions.find(s=>s.id===selectedSessionId);
+    if(!session||!dept||!person)return showToast("请先选择面试官","warn");
+    const target={...session,date:$("#sesDate").value,mode:$("#sesMode").value,time:$("#sesTimeStart").value+"-"+$("#sesTimeEnd").value};
+    const info=$(".reason-info",row);
+    const stats=planningStats(target);
+    const history=sortSessions(state.sessions.filter(s=>s.status==="已开展"&&s.id!==target.id&&s.interviewers.some(iv=>iv.personId===person.id)));
+    const pending=pendingPersonAssignmentCountsBefore(target).get(person.id)||0;
+    if(!replace){
+      if(!info.hidden){info.hidden=true;return;}
+      info.hidden=false;
+      info.textContent=`${person.name} · ${person.role} · 已开展 ${history.length} 场 · ${history.length?"上次 "+history.at(-1).date:"暂无历史场次"} · 已预排 ${pending} 场。`+
+        (!personAvailable(person,target.date)?"当天不可用。":(stats.consec[person.id]||0)>=(person.maxConsecutive||state.settings.maxConsecutivePerPerson||1)?"已达到个人连排上限。":person.name==="李小君"&&!/线下|现场|会议室/.test(target.mode)?"线上竞聘优先安排李小君。":departmentDueForSession(dept,target)?`本中心符合每 ${dept.frequency||1} 轮一次的间隔，个人未达连排上限。`:"本中心尚未达到轮值间隔。");
+      return;
+    }
+    if($(".slot-lock",row).checked)return showToast("请先解除该席位锁定","warn");
+    const others=$(".slot-row").filter(r=>r!==row);
+    const used=new Set(others.map(r=>$(".slot-dept",r).value));
+    const blocked=new Set([person.id,...others.map(r=>$(".slot-person",r).value)]);
+    const role=roleType(person);
+    if(!role)return showToast("请先确认面试官岗位","warn");
+    const options=[dept,...orderedDepartments().filter(d=>d.id!==dept.id)].filter(d=>!used.has(d.id)&&departmentDueForSession(d,target))
+      .map(d=>({d,p:pickPersonForDeptRole(d,target,blocked,role)})).filter(x=>x.p);
+    if(!options.length)return showToast("暂无符合轮值规则的同岗位替补，已保留原人选","warn");
+    const {d,p}=options[0];
+    deptSel.value=d.id;sel.value="";refreshModalSlotPeople();sel.value=p.id;
+    info.hidden=false;
+    info.textContent=`${person.name} 换为 ${p.name} · ${p.role} · ${d.id===dept.id?"同中心优先":"同岗位跨中心替补"}，保存后生效。`;
+  }
+
   async function saveToSupabase() {
     if (!SUPABASE_URL || !SUPABASE_KEY) return false;
     if (supabaseSaveInFlight) {
@@ -2787,21 +2879,33 @@ window.SEED_DATA = {
     try {
       do {
         supabaseSaveQueued = false;
-        const snapshot = deepClone(state);
-        const res = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/state?on_conflict=id`, {
-          method: "POST",
+        if (!cloudBaseRow?.updated_at) throw Error("未获取云端版本");
+        const before = bareData(cloudBaseRow.data);
+        const snapshot = deepClone(bareData(state));
+        if (canonical(before) === canonical(snapshot)) {
+          state.changeHistory = cloudBaseRow.data.changeHistory || [];
+          continue;
+        }
+        const entry = {at:new Date().toISOString(), actor:operatorName(), summary:restoreLabel || describeChange(before,snapshot), before};
+        snapshot.changeHistory = [entry,...(cloudBaseRow.data.changeHistory || [])].slice(0,10);
+        const res = await fetchWithTimeout(`${SUPABASE_URL}/rest/v1/state?id=eq.1&updated_at=eq.${encodeURIComponent(cloudBaseRow.updated_at)}&select=updated_at`, {
+          method: "PATCH",
           cache: "no-store",
           headers: {
             apikey: SUPABASE_KEY,
             "Content-Type": "application/json",
-            Prefer: "resolution=merge-duplicates,return=minimal",
+            Prefer: "return=representation",
           },
-          body: JSON.stringify({ id: 1, data: snapshot, updated_at: new Date().toISOString() }),
+          body: JSON.stringify({ data: snapshot, updated_at: new Date(Math.max(Date.now(),Date.parse(cloudBaseRow.updated_at)+1)).toISOString() }),
         });
         if (!res.ok) {
           const detail = await res.text().catch(() => "");
           throw new Error(`Supabase 保存失败（HTTP ${res.status}）${detail ? `：${detail.slice(0, 240)}` : ""}`);
         }
+        const [saved] = await res.json();
+        if (!saved?.updated_at) throw Error("其他人已更新排班，本次未覆盖云端，请核对后重新保存");
+        cloudBaseRow = {data:snapshot,updated_at:saved.updated_at};
+        state.changeHistory = snapshot.changeHistory;
         serverMode = true;
         setSupabaseStatus("云端同步正常", "var(--green)");
       } while (supabaseSaveQueued);
@@ -2810,7 +2914,7 @@ window.SEED_DATA = {
       serverMode = false;
       preserveOfflineDraft("云端保存失败 · 本机副本已保留");
       setSupabaseStatus("云端保存失败 · 本机副本已保留", "var(--rose)", err.message || String(err));
-      showToast("服务器保存失败，请检查网络后重新保存", "error");
+      showToast(err.message.startsWith("其他人") ? err.message : "服务器保存失败，请检查网络后重新保存", "error");
     } finally {
       supabaseSaveInFlight = false;
     }
@@ -3685,7 +3789,7 @@ window.SEED_DATA = {
       <div class="page-head">
         <div>
           <h1 class="page-title">竞聘记录</h1>
-        </div>
+        </div><button class="btn" data-action="change-log"><i data-lucide="history"></i>操作记录与备份</button>
       </div>
       <div class="toolbar">${filterButtons}<div class="spacer"></div><span style="color:var(--muted);font-size:12px">共 ${filtered.length} 条</span></div>
       <div class="panel">
@@ -4213,14 +4317,14 @@ window.SEED_DATA = {
       rows.push(`
         <div class="slot-row">
           <div style="display:flex;align-items:center;gap:6px;min-width:0">
-            <span class="slot-index">${i + 1}</span>
+            <span class="slot-index">${i + 1}</span><button type="button" class="btn small" data-action="why-person">原因</button><button type="button" class="btn small" data-action="swap-person">替换</button>
           </div>
           <select class="select slot-dept" data-slot="${i}">${deptOptions}</select>
           <select class="select slot-person" data-slot="${i}">${personOptions}</select>
           <div class="lock-row">
             <input type="checkbox" class="slot-lock" data-slot="${i}" ${iv.locked ? "checked" : ""}>
             <span>锁定</span>
-          </div>
+          </div><div class="reason-info" hidden style="grid-column:1/-1;color:var(--muted);font-size:13px;line-height:1.6"></div>
         </div>
       `);
     }
@@ -4320,6 +4424,7 @@ window.SEED_DATA = {
       </div>
     `);
     refreshModalSlotPeople();
+    $(".slot-row").forEach(row=>row.addEventListener("change",()=>$(".reason-info",row).hidden=true));
   }
 
   function refreshModalSlotPeople() {
@@ -4346,6 +4451,7 @@ window.SEED_DATA = {
 
   function syncDraftFromModal() {
     if (!draftSession) return;
+    draftSession.interviewers = $(".slot-row").map((row,slot)=>({slot,deptId:$(".slot-dept",row).value,personId:$(".slot-person",row).value,locked:$(".slot-lock",row).checked}));
     draftSession.date = $("#sesDate")?.value || draftSession.date;
     const start = $("#sesTimeStart")?.value || "14:00";
     const end = $("#sesTimeEnd")?.value || "14:40";
@@ -5137,6 +5243,8 @@ window.SEED_DATA = {
     if (!actionEl) return;
     const action = actionEl.dataset.action;
     const id = actionEl.dataset.id;
+    if (action === "change-log") return openHistory();
+    if (action === "why-person" || action === "swap-person") return panelHelp(actionEl,action === "swap-person");
     if (action === "toggle-dept") {
       e.preventDefault();
       e.stopPropagation();
@@ -5526,6 +5634,7 @@ window.SEED_DATA = {
       if (!row || !row.data || !row.data.departments || !row.data.sessions) {
         throw new Error("Supabase 的 state 表中没有有效的 id=1 排班数据");
       }
+      cloudBaseRow = row;
       state = normalizeState(row.data);
       serverMode = true;
       localEditsWhileDisconnected = false;
@@ -5557,6 +5666,11 @@ window.SEED_DATA = {
       }
       if (version !== writeVersion || serverSaveTimer || isEditing() || $("#modalRoot").innerHTML) return;
       readFailures = retryAfter = 0;
+      if (serverMode && !localEditsWhileDisconnected && cloudBaseRow?.updated_at === row.updated_at) {
+        setSupabaseStatus("云端同步正常 · 自动更新","var(--green)");
+        return;
+      }
+      cloudBaseRow = row;
       const remote = row.data;
       if (!serverMode && localEditsWhileDisconnected) {
         // Keep the offline draft under a separate key before restoring the shared cloud state.
@@ -5569,7 +5683,7 @@ window.SEED_DATA = {
         localEditsWhileDisconnected = false;
       }
       serverMode = true;
-      if (JSON.stringify(remote) !== JSON.stringify(state)) {
+      if (canonical(remote) !== canonical(state)) {
         state = normalizeState(remote);
         const identityMigrationNeeded = JSON.stringify(remote) !== JSON.stringify(state);
         const elapsedSessionsUpdated = markPassedSessions();

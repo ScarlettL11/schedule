@@ -2928,6 +2928,12 @@ window.SEED_DATA = {
   }
 
   function buildNoticeText(session, type) {
+    return noticeLines(session, type).split(/\r?\n/).map(line =>
+      line.trim().replace(/[\t \u00a0\u3000]+/g, " ")
+    ).filter(Boolean).join("\n");
+  }
+
+  function noticeLines(session, type) {
     const timeDisplay = (session.time || "14:00-14:40").trim().replace("-", "–");
     const startTime = (session.time || "14:00-14:40").split("-")[0].trim();
     const dateLabel = fmtDateShortWeekday(session.date);
@@ -2948,7 +2954,7 @@ window.SEED_DATA = {
     if (type === "interviewer") {
       return [
         `负责人好，本期区域总监竞聘将安排在${dateLabel}${tomorrowTag} ${startTime}开始，具体信息如下：`,
-        "",
+        "[图片]",
         `一、竞聘时间：${dateLabel} ${timeDisplay}`,
         `二、竞聘地点：${location}`,
         "三、注意事项：",
@@ -2990,7 +2996,7 @@ window.SEED_DATA = {
 
   function openNoticeTemplateModal(session) {
     const templates = [
-      ["interviewer", "给面试官", "面试官通知模板，含注意事项与着装要求"],
+      ["interviewer", "给面试官", "复制通知文字和本场概览图"],
       ["candidate", "给应聘者", "应聘者通知模板，含时间、地点、温馨提示"],
       ["group", "给职能群", "复制通知文字和场次图片，粘贴到群聊"],
     ];
@@ -3325,21 +3331,21 @@ window.SEED_DATA = {
         reader.onload = () => {
           const imageUrl = reader.result;
           const body = copyNoticeText.split("\n").map((line) => line === "[图片]"
-            ? `<p><img src="${imageUrl}" alt="场次概览" style="max-width:100%;height:auto"></p>`
-            : line ? `<p>${esc(line)}</p>` : "<p><br></p>").join("");
+            ? `<img src="${imageUrl}" alt="场次概览" style="max-width:100%;height:auto;vertical-align:middle">`
+            : esc(line)).join("<br>");
           resolve(new Blob([`<meta charset="utf-8"><div>${body}</div>`], { type: "text/html" }));
         };
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       }));
-      const plainTextBlob = new Blob([copyNoticeText], { type: "text/plain" });
+      const plainTextBlob = new Blob([copyNoticeText.split("\n").filter(line => line !== "[图片]").join("\n")], { type: "text/plain" });
       try {
         const item = new ClipboardItem({
           "text/plain": plainTextBlob,
           "text/html": htmlPromise,
         }, { presentationStyle: "inline" });
         navigator.clipboard.write([item]).then(() => {
-          showToast("通知文字和场次图片已复制，可粘贴到群聊", "ok");
+          showToast("已复制通知和场次概览图", "ok");
         }).catch(() => {
           showToast("未能同时复制文字和图片，请检查浏览器剪贴板权限后重试", "error");
         });
@@ -5224,7 +5230,7 @@ window.SEED_DATA = {
         }
         const type = actionEl.dataset.type || "group";
         const label = type === "interviewer" ? "给面试官" : type === "candidate" ? "给应聘者" : "给职能群";
-        if (type === "group") downloadSessionOverviewImage(session, buildNoticeText(session, type));
+        if (type === "group" || type === "interviewer") downloadSessionOverviewImage(session, buildNoticeText(session, type));
         else copyText(buildNoticeText(session, type), `${label}通知已复制`);
         closeModal();
       }

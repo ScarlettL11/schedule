@@ -2026,7 +2026,12 @@ window.SEED_DATA = {
     return true;
   }
 
-  function personAvailable(person, dateStr) {
+  function modeAllowed(person, mode) {
+    return person?.name?.trim() !== "李小君" || (/腾讯会议|线上|在线/.test(mode || "") && !/线下|现场/.test(mode));
+  }
+
+  function personAvailable(person, dateStr, mode) {
+    if (!modeAllowed(person, mode)) return false;
     if (!person.enabled) return false;
     if (person.unavailable && person.unavailable.length) {
       for (const range of person.unavailable) {
@@ -2182,7 +2187,7 @@ window.SEED_DATA = {
     const lastReserved = new Set((pendingSessionsBefore(session).slice(-1)[0]?.interviewers || []).map(iv => iv.personId));
     const maxDefault = state.settings.maxConsecutivePerPerson || 1;
     const candidates = dept.people.filter((p) => {
-      if (!personAvailable(p, session.date)) return false;
+      if (!personAvailable(p, session.date, session.mode)) return false;
       if (excludedIds.has(p.id)) return false;
       if (wantedRole && roleType(p) !== wantedRole) return false;
       if ((stats.consec[p.id] || 0) >= (p.maxConsecutive || maxDefault)) return false;
@@ -2246,7 +2251,7 @@ window.SEED_DATA = {
     const selected = [];
     const headQuota = state.settings.headsPerSession || 2;
     const assistantQuota = state.settings.assistantsPerSession || 3;
-    const canSupply = (dept, role) => dept.people.some((p) => personAvailable(p, session.date) && roleType(p) === role);
+    const canSupply = (dept, role) => dept.people.some((p) => personAvailable(p, session.date, session.mode) && roleType(p) === role);
     const headDepts = ordered.filter((d) => !excludedDeptSet.has(d.id) && canSupply(d, "head"));
     const assistantDepts = ordered.filter((d) => !excludedDeptSet.has(d.id) && canSupply(d, "assistant"));
     let headIdx = (state.cursors.headIndex || 0) % Math.max(1, headDepts.length);
@@ -2260,7 +2265,7 @@ window.SEED_DATA = {
       departments
         .map((dept, index) => ({ dept, index, due: departmentDueForSession(dept, session) }))
         .sort((a, b) => {
-          const free = d => d.people.some(p => roleType(p) === role && personAvailable(p, session.date) && !reservations.has(p.id));
+          const free = d => d.people.some(p => roleType(p) === role && personAvailable(p, session.date, session.mode) && !reservations.has(p.id));
           return Number(free(b.dept)) - Number(free(a.dept)) ||
             Number(b.due) - Number(a.due) ||
             (lastDept.get(a.dept.id) || 0) - (lastDept.get(b.dept.id) || 0) || a.index - b.index;
@@ -2281,7 +2286,7 @@ window.SEED_DATA = {
       let forcedPerson = null;
       const isOfflineSession = /线下|现场|会议室/.test(session.mode || "");
       const onlineFinanceInterviewer = !isOfflineSession && jicaiDept.people.find((p) =>
-        p.name === "李小君" && personAvailable(p, session.date) && !avoidPersons.has(p.id)
+        p.name === "李小君" && personAvailable(p, session.date, session.mode) && !avoidPersons.has(p.id)
       );
       if (onlineFinanceInterviewer && assistantsUsed < assistantQuota) {
         forcedPerson = onlineFinanceInterviewer;
@@ -2356,7 +2361,7 @@ window.SEED_DATA = {
       const online = !/线下|现场|会议室/.test(session.mode || "");
       if (online && assistantsNeeded > 0) {
         const finance = assistants.find(x => x.dept.id === "jicai");
-        const li = jicaiDept?.people.find(p => p.name === "李小君" && personAvailable(p,session.date) && !excludedPersons.has(p.id));
+        const li = jicaiDept?.people.find(p => p.name === "李小君" && personAvailable(p, session.date, session.mode) && !excludedPersons.has(p.id));
         if (li && finance) finance.person = li;
         else if (li) assistants.unshift({dept:jicaiDept,person:li,orderIndex:deptIndexMap.get("jicai")});
       }
@@ -2417,7 +2422,7 @@ window.SEED_DATA = {
     if (!session || session.status === "已取消") return { filled: 0, warnings: [] };
     const cursorsBeforeFill = deepClone(state.cursors);
     state.cursors = rotationCursorsBeforeSession(session);
-    const lockedAll = (session.interviewers || []).filter((iv) => iv.locked);
+    const lockedAll = (session.interviewers || []).filter((iv) => iv.locked && modeAllowed(findPerson(iv.personId), session.mode));
     const slots = Math.max(1, state.settings.interviewersPerSession || 5, lockedAll.length);
     const existing = lockedAll.slice(0, slots);
     const previous = postponedPanel(session);
@@ -2427,11 +2432,12 @@ window.SEED_DATA = {
       for (const iv of previous.interviewers) {
         if (!iv.personId || iv.slot >= slots || existing.some(x=>x.slot===iv.slot || x.personId===iv.personId)) continue;
         const dept = state.departments.find(d=>d.people.some(p=>p.id===iv.personId));
-        const person = dept?.people.find(p=>p.id===iv.personId);
-        if (!person || !personAvailable(person,session.date) || existing.some(x=>x.deptId===dept.id)) continue;
+        let person = dept?.people.find(p=>p.id===iv.personId);
+        if (person && !modeAllowed(person,session.mode)) person = pickPersonForDeptRole(dept,session,new Set(existing.map(x=>x.personId)),roleType(person));
+        if (!person || !personAvailable(person, session.date, session.mode) || existing.some(x=>x.deptId===dept.id)) continue;
         const quota = roleType(person)==="head" ? state.settings.headsPerSession : state.settings.assistantsPerSession;
         if (existing.filter(x=>findPerson(x.personId)?.role===person.role).length>=quota) continue;
-        existing.push({...iv,locked:false,deptId:dept.id,deptNameSnapshot:dept.name,personNameSnapshot:person.name,roleSnapshot:person.role});
+        existing.push({...iv,personId:person.id,locked:false,deptId:dept.id,deptNameSnapshot:dept.name,personNameSnapshot:person.name,roleSnapshot:person.role});
       }
       const host = state.hosts.find(h=>h.id===previous.hostId || (!previous.hostId && h.name===previous.hostName));
       if (host && hostAvailable(host,session.date) && !session.hostManual) {
@@ -2922,7 +2928,7 @@ window.SEED_DATA = {
       if(!info.hidden){info.hidden=true;return;}
       info.hidden=false;
       info.textContent=`${person.name} · ${person.role} · 已开展 ${history.length} 场 · ${history.length?"上次 "+history.at(-1).date:"暂无历史场次"} · 已预排 ${pending} 场。`+
-        (!personAvailable(person,target.date)?"当天不可用。":(stats.consec[person.id]||0)>=(person.maxConsecutive||state.settings.maxConsecutivePerPerson||1)?"已达到个人连排上限。":person.name==="李小君"&&!/线下|现场|会议室/.test(target.mode)?"线上竞聘优先安排李小君。":departmentDueForSession(dept,target)?`本中心符合每 ${dept.frequency||1} 轮一次的间隔，个人未达连排上限。`:"本中心尚未达到轮值间隔。");
+        (!personAvailable(person, target.date, target.mode)?"当天不可用。":(stats.consec[person.id]||0)>=(person.maxConsecutive||state.settings.maxConsecutivePerPerson||1)?"已达到个人连排上限。":person.name==="李小君"&&!/线下|现场|会议室/.test(target.mode)?"线上竞聘优先安排李小君。":departmentDueForSession(dept,target)?`本中心符合每 ${dept.frequency||1} 轮一次的间隔，个人未达连排上限。`:"本中心尚未达到轮值间隔。");
       return;
     }
     if($(".slot-lock",row).checked)return showToast("请先解除该席位锁定","warn");
@@ -4516,7 +4522,8 @@ window.SEED_DATA = {
       const personSel = row.querySelector(".slot-person");
       const dept = findDept(deptId);
       const current = personSel.value;
-      personSel.innerHTML = `<option value="">选择面试官</option>${(dept ? dept.people : []).map((p) => `<option value="${esc(p.id)}" ${p.id === current ? "selected" : ""}>${esc(p.name)}${p.enabled ? "" : "（暂停）"}</option>`).join("")}`;
+      if (!modeAllowed(findPerson(current), $("#sesMode").value)) $(".slot-lock",row).checked=false;
+      personSel.innerHTML = `<option value="">选择面试官</option>${(dept ? dept.people : []).filter(p=>modeAllowed(p,$("#sesMode").value)).map((p) => `<option value="${esc(p.id)}" ${p.id === current ? "selected" : ""}>${esc(p.name)}${p.enabled ? "" : "（暂停）"}</option>`).join("")}`;
     });
     if (window.lucide) window.lucide.createIcons(modal);
   }
@@ -4545,6 +4552,10 @@ window.SEED_DATA = {
   }
 
   async function saveSessionFromModal() {
+    if ($(".slot-person").some(el=>!modeAllowed(findPerson(el.value),$("#sesMode").value))) {
+      showToast("李小君仅参加线上面试，请更换面试官","warn");
+      return;
+    }
     const cloudWasConnected = serverMode;
     const isNew = selectedSessionId === "new";
     const session = isNew ? draftSession : state.sessions.find((s) => s.id === selectedSessionId);
@@ -5578,6 +5589,7 @@ window.SEED_DATA = {
       return;
     }
     if (el.id === "sesMode") {
+      refreshModalSlotPeople();
       const isOffline = el.value === "线下";
       const venueField = document.getElementById("sesVenueField");
       const meetingField = document.getElementById("sesMeetingField");

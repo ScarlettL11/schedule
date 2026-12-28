@@ -4552,7 +4552,7 @@ window.SEED_DATA = {
   }
 
   async function saveSessionFromModal() {
-    if ($(".slot-person").some(el=>!modeAllowed(findPerson(el.value),$("#sesMode").value))) {
+    if ($$(".slot-person").some(el=>!modeAllowed(findPerson(el.value),$("#sesMode").value))) {
       showToast("李小君仅参加线上面试，请更换面试官","warn");
       return;
     }

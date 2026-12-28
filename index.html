@@ -3148,15 +3148,19 @@ window.SEED_DATA = {
     ).filter(Boolean).join("\n");
   }
 
+  function interviewPlace(session) {
+    if ((session.mode || "").trim() === "线下") return (session.location || "").trim() || "深圳市福田区安吉尔大厦15楼乐有家总部";
+    const link = (session.meetingUrl || "").trim();
+    return link ? "腾讯会议：" + link : "腾讯会议（链接待补充）";
+  }
+
   function noticeLines(session, type) {
     const timeDisplay = (session.time || "14:00-14:40").trim().replace("-", "–");
     const startTime = (session.time || "14:00-14:40").split("-")[0].trim();
     const dateLabel = fmtDateShortWeekday(session.date);
     const sessionDate = parseDate(session.date);
     const tomorrowTag = sessionDate && dateKey(sessionDate) === addDays(todayIso(), 1) ? "（明日）" : "";
-    const mode = (session.mode || "").trim();
-    const meetingUrl = (session.meetingUrl || "").trim();
-    const location = mode === "线下" ? (session.location || "深圳市福田区安吉尔大厦15楼乐有家总部") : (meetingUrl ? `腾讯会议：${meetingUrl}` : "线上会议链接（请补充）");
+    const location = interviewPlace(session);
     const rawCandidate = (session.candidates || "").split("\n").map((s) => s.trim()).find(Boolean) || "";
     const candidateMatch = rawCandidate.match(/(.+?)外聘区域总监【(.+?)】/);
     let name = "";
@@ -3171,7 +3175,7 @@ window.SEED_DATA = {
         `负责人好，本期区域总监竞聘将安排在${dateLabel}${tomorrowTag} ${startTime}开始，具体信息如下：`,
         "[图片]",
         `一、竞聘时间：${dateLabel} ${timeDisplay}`,
-        `二、竞聘地点：${location}`,
+        `二、面试地点：${location}`,
         "三、注意事项：",
         "1）请您着工装/商务正装出席，更好的展现您的专业形象。",
         "2）请您提前2分钟入会，熟悉应聘者简历情况，交流提问分工，考核更精准。",
@@ -3186,7 +3190,7 @@ window.SEED_DATA = {
         "您好，邀请您参加区域总监岗位总部竞聘：",
         "",
         `【时间】${dateLabel} ${timeDisplay}`,
-        `【地点】${location}`,
+        `【面试地点】${location}`,
         "【温馨提示】：",
         "1、请提前10分钟至会议室外等候/至16楼前台签到，迟到15分钟以上视为放弃竞聘",
         "2、请您着工装/商务正装，更好地展现您的专业形象",
@@ -3200,7 +3204,7 @@ window.SEED_DATA = {
       "外聘竞聘通知",
       "",
       `竞聘时间：${fmtDateCn(session.date)} ${timeDisplay}`,
-      `竞聘地点：${location}`,
+      `面试地点：${location}`,
       `竞聘主持人：人力发展中心${host}`,
       "",
       "[图片]",
@@ -3209,7 +3213,9 @@ window.SEED_DATA = {
     ].join("\n");
   }
 
+  let noticeSnapshot;
   function openNoticeTemplateModal(session) {
+    noticeSnapshot = deepClone(session);
     const templates = [
       ["interviewer", "给面试官", "复制通知文字和本场概览图"],
       ["candidate", "给应聘者", "应聘者通知模板，含时间、地点、温馨提示"],
@@ -3240,7 +3246,7 @@ window.SEED_DATA = {
             </div>
             <button class="btn primary" style="width:100%;justify-content:flex-start;height:auto;padding:12px 14px;margin-top:14px" data-action="export-session-image" data-id="${esc(session.id)}">
               <i data-lucide="image"></i>
-              <div style="text-align:left"><strong>导出场次概览图片</strong><div style="font-size:12px;margin-top:2px;opacity:.78">包含日期、时间、面试形式、面试官和主持人</div></div>
+              <div style="text-align:left"><strong>导出场次概览图片</strong><div style="font-size:12px;margin-top:2px;opacity:.78">包含日期、时间、面试形式、面试地点、面试官和主持人</div></div>
             </button>
           </div>
         </div>
@@ -3408,7 +3414,8 @@ window.SEED_DATA = {
     const hostLines = textLines(hostDisplayName(session) || "待定", columns[4].width - cellPad * 2, 19, 600);
     const contentHeight = Math.max(dateLines.length, timeLines.length, candidateLines.length, hostLines.length, chipBlockHeight / lineHeight, 1) * lineHeight;
     const rowH = Math.max(96, contentHeight + 30);
-    const cardH = titleH + labelsH + rowH;
+    const placeLines = textLines(interviewPlace(session), cardW - 170, 19, 600);
+    const cardH = titleH + labelsH + rowH + 26 + placeLines.length * lineHeight;
     const height = cardY + cardH + outer;
     const canvas = document.createElement("canvas");
     canvas.width = width * scale;
@@ -3481,13 +3488,24 @@ window.SEED_DATA = {
         ctx.strokeStyle = "#f0e8e0";
         ctx.beginPath();
         ctx.moveTo(colX, labelsY + 8);
-        ctx.lineTo(colX, cardY + cardH - 8);
+        ctx.lineTo(colX, labelsY + labelsH + rowH - 8);
         ctx.stroke();
       }
       colX += column.width;
     });
 
     const dataY = labelsY + labelsH;
+    const placeY = dataY + rowH;
+    ctx.save();
+    ctx.fillStyle = "#eee4db";
+    ctx.fillRect(cardX + 18, placeY, cardW - 36, 1);
+    ctx.fillStyle = "#8a7366";
+    ctx.font = `600 16px ${font}`;
+    ctx.fillText("面试地点", cardX + 34, placeY + 26);
+    ctx.font = `600 19px ${font}`;
+    ctx.fillStyle = "#382820";
+    placeLines.forEach((line,n)=>ctx.fillText(line,cardX + 132,placeY + 26 + n * lineHeight));
+    ctx.restore();
     const centerY = dataY + rowH / 2;
     const drawLines = (lines, x, color, fontSize = 19, weight = 500) => {
       ctx.fillStyle = color;
@@ -5433,13 +5451,15 @@ window.SEED_DATA = {
       if (id === "new") syncDraftFromModal();
       const session = id === "new" ? draftSession : state.sessions.find((s) => s.id === id);
       if (session) {
-        openNoticeTemplateModal(session);
+        const preview = deepClone(session);
+        if (id !== "new" && $("#sesDate")) syncDraftFromModal(preview);
+        openNoticeTemplateModal(preview);
       }
       return;
     }
     if (action === "export-session-image") {
       const session = id === "new" ? draftSession : state.sessions.find((s) => s.id === id);
-      if (session) downloadSessionOverviewImage(session);
+      if (session) downloadSessionOverviewImage(noticeSnapshot || session);
       return;
     }
     if (action === "open-candidate-doc") {
@@ -5456,8 +5476,8 @@ window.SEED_DATA = {
         }
         const type = actionEl.dataset.type || "group";
         const label = type === "interviewer" ? "给面试官" : type === "candidate" ? "给应聘者" : "给职能群";
-        if (type === "group" || type === "interviewer") downloadSessionOverviewImage(session, buildNoticeText(session, type));
-        else copyText(buildNoticeText(session, type), `${label}通知已复制`);
+        if (type === "group" || type === "interviewer") downloadSessionOverviewImage(noticeSnapshot, buildNoticeText(noticeSnapshot, type));
+        else copyText(buildNoticeText(noticeSnapshot, type), `${label}通知已复制`);
         closeModal();
       }
       return;

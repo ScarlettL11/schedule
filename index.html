@@ -3245,7 +3245,7 @@ window.SEED_DATA = {
     const templates = [
       ["interviewer", "给面试官", "复制通知文字和本场概览图"],
       ["candidate", "给应聘者", "应聘者通知模板，含时间、地点、温馨提示"],
-      ["group", "给职能群", "复制通知文字和场次图片，粘贴到群聊"],
+      ["group", "给职能群", "复制图文，均不含面试地点或会议号"],
     ];
     openModal(`
       <div class="modal-backdrop">
@@ -3380,7 +3380,7 @@ window.SEED_DATA = {
     ta.remove();
   }
 
-  function renderOverviewCanvas(session) {
+  function renderOverviewCanvas(session, audience = "export") {
     if (!session) return;
     const scale = 2;
     const width = 1680;
@@ -3413,7 +3413,7 @@ window.SEED_DATA = {
     const cardX = outer;
     const cardY = outer;
     const cardW = width - outer * 2;
-    const placeLines = textLines(imageVenue(session), cardW - 630, 23, 600);
+    const placeLines = audience === "group" ? [] : textLines(imageVenue(session), cardW - 630, 23, 600);
     const titleH = Math.max(76, 32 + placeLines.length * 30);
     const labelsH = 42;
     const columns = [
@@ -3529,7 +3529,7 @@ window.SEED_DATA = {
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#b93820";
     ctx.font = `700 20px ${font}`;
-    ctx.fillText(mode === "线下" ? "面试地点" : "会议号", cardX + 300, cardY + titleH / 2);
+    if (placeLines.length) ctx.fillText(mode === "线下" ? "面试地点" : "会议号", cardX + 300, cardY + titleH / 2);
     ctx.fillStyle = "#34251f";
     ctx.font = `600 23px ${font}`;
     placeLines.forEach((line,n)=>ctx.fillText(line,cardX + 405,cardY + titleH / 2 + (n - (placeLines.length - 1)/2) * 30));
@@ -3586,8 +3586,8 @@ window.SEED_DATA = {
     return canvas;
   }
 
-  function downloadSessionOverviewImage(session, copyNoticeText = null) {
-    const canvas = renderOverviewCanvas(session);
+  function downloadSessionOverviewImage(session, copyNoticeText = null, audience = "export") {
+    const canvas = renderOverviewCanvas(session, audience);
     const blobPromise = new Promise((resolve, reject) => {
       canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("图片生成失败")), "image/png");
     });
@@ -5513,7 +5513,7 @@ window.SEED_DATA = {
         }
         const type = actionEl.dataset.type || "group";
         const label = type === "interviewer" ? "给面试官" : type === "candidate" ? "给应聘者" : "给职能群";
-        if (type === "group" || type === "interviewer") downloadSessionOverviewImage(noticeSnapshot, buildNoticeText(noticeSnapshot, type));
+        if (type === "group" || type === "interviewer") downloadSessionOverviewImage(noticeSnapshot, buildNoticeText(noticeSnapshot, type), type);
         else copyText(buildNoticeText(noticeSnapshot, type), `${label}通知已复制`);
         closeModal();
       }

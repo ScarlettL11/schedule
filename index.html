@@ -2876,7 +2876,7 @@ window.SEED_DATA = {
       for(const id of new Set([...before.keys(),...after.keys()])){
         const x=before.get(id), y=after.get(id), row=y||x;
         if(canonical(x)===canonical(y))continue;
-        const fields=x&&y?Object.entries({date:"日期",time:"时间",hostId:"主持人",interviewers:"面试官",status:"状态",notified:"通知",location:"地点",people:"人员",enabled:"启用状态",note:"备注",mode:"形式",meetingUrl:"会议链接"}).filter(([k])=>canonical(x[k])!==canonical(y[k])).map(([,v])=>v):[];
+        const fields=x&&y?Object.entries({date:"日期",time:"时间",hostId:"主持人",interviewers:"面试官",status:"状态",notified:"通知",location:"地点",people:"人员",enabled:"启用状态",note:"备注",mode:"形式",meetingUrl:"会议链接",meetingNumber:"会议号"}).filter(([k])=>canonical(x[k])!==canonical(y[k])).map(([,v])=>v):[];
         changes.push((!x?"新增":!y?"删除":"更新")+title+" "+(row.date?row.date+" "+row.time:row.name)+(fields.length?" · "+fields.join("、"):""));
       }
     }
@@ -3148,10 +3148,37 @@ window.SEED_DATA = {
     ).filter(Boolean).join("\n");
   }
 
+  function extractMeetingNumber(value) {
+    const text = String(value || "").trim();
+    const match = text.match(/(?:会议号(?:码)?|#腾讯会议|meeting\s*id|[?&](?:meeting_code|meetingCode))\s*[:：=]?\s*(\d(?:[ \t-]*\d){8,10})(?!\d)/i)
+      || text.match(/^(\d(?:[ \t-]*\d){8,10})$/);
+    return match ? match[1].replace(/\D/g, "") : "";
+  }
+
+  function imageVenue(session) {
+    return session.mode === "线下" ? interviewPlace(session)
+      : extractMeetingNumber(session.meetingNumber) || extractMeetingNumber(session.meetingUrl) || "待补充";
+  }
+
+  document.addEventListener("paste", event => {
+    if (!["sesMeetingUrl","sesMeetingNumber"].includes(event.target.id)) return;
+    const text = event.clipboardData?.getData("text/plain") || "";
+    const number = extractMeetingNumber(text);
+    const link = text.match(/https:\/\/meeting\.tencent\.com\/[^\s，。；）】]+/i)?.[0];
+    if (!number && !link) return;
+    event.preventDefault();
+    const urlField = $("#sesMeetingUrl"), numberField = $("#sesMeetingNumber");
+    if (link && link !== urlField.value) {
+      urlField.value = link;
+      numberField.value = "";
+    }
+    if (number) numberField.value = number;
+  });
+
   function interviewPlace(session) {
     if ((session.mode || "").trim() === "线下") return (session.location || "").trim() || "深圳市福田区安吉尔大厦15楼乐有家总部";
     const link = (session.meetingUrl || "").trim();
-    return link ? "腾讯会议：" + link : "腾讯会议（链接待补充）";
+    return link ? "腾讯会议：" + link : session.meetingNumber ? "腾讯会议号：" + session.meetingNumber : "腾讯会议（链接待补充）";
   }
 
   function noticeLines(session, type) {
@@ -3246,7 +3273,7 @@ window.SEED_DATA = {
             </div>
             <button class="btn primary" style="width:100%;justify-content:flex-start;height:auto;padding:12px 14px;margin-top:14px" data-action="export-session-image" data-id="${esc(session.id)}">
               <i data-lucide="image"></i>
-              <div style="text-align:left"><strong>导出场次概览图片</strong><div style="font-size:12px;margin-top:2px;opacity:.78">包含日期、时间、面试形式、面试地点、面试官和主持人</div></div>
+              <div style="text-align:left"><strong>导出场次概览图片</strong><div style="font-size:12px;margin-top:2px;opacity:.78">包含日期、时间、面试形式、地点或会议号、面试官和主持人</div></div>
             </button>
           </div>
         </div>
@@ -3254,7 +3281,7 @@ window.SEED_DATA = {
     `);
     const preview = renderOverviewCanvas(noticeSnapshot);
     preview.style.cssText = "width:100%;display:block;margin-top:10px";
-    preview.setAttribute("aria-label","场次概览预览，面试地点：" + interviewPlace(noticeSnapshot));
+    preview.setAttribute("aria-label",(noticeSnapshot.mode === "线下" ? "面试地点：" : "会议号：") + imageVenue(noticeSnapshot));
     $('#modalRoot [data-action="export-session-image"]').after(preview);
   }
 
@@ -3387,7 +3414,7 @@ window.SEED_DATA = {
     const cardX = outer;
     const cardY = outer;
     const cardW = width - outer * 2;
-    const placeLines = textLines(interviewPlace(session), cardW - 630, 23, 600);
+    const placeLines = textLines(imageVenue(session), cardW - 630, 23, 600);
     const titleH = Math.max(76, 32 + placeLines.length * 30);
     const labelsH = 42;
     const columns = [
@@ -3503,7 +3530,7 @@ window.SEED_DATA = {
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#b93820";
     ctx.font = `700 20px ${font}`;
-    ctx.fillText("面试地点", cardX + 300, cardY + titleH / 2);
+    ctx.fillText(mode === "线下" ? "面试地点" : "会议号", cardX + 300, cardY + titleH / 2);
     ctx.fillStyle = "#34251f";
     ctx.font = `600 23px ${font}`;
     placeLines.forEach((line,n)=>ctx.fillText(line,cardX + 405,cardY + titleH / 2 + (n - (placeLines.length - 1)/2) * 30));
@@ -4464,7 +4491,9 @@ window.SEED_DATA = {
                   <input class="input" id="sesMeetingUrl" type="url" placeholder="粘贴腾讯会议邀请链接" value="${esc(session.meetingUrl || "")}">
                   <a class="btn primary small meeting-book-btn" href="https://meeting.tencent.com/" target="_blank" rel="noopener noreferrer">预约会议 ↗</a>
                 </div>
-                <span class="help meeting-help">预约后粘贴会议链接，保存场次即可。</span>
+                <label for="sesMeetingNumber" style="margin-top:8px">腾讯会议号</label>
+                <input class="input" id="sesMeetingNumber" inputmode="numeric" placeholder="输入会议号或粘贴完整邀请" value="${esc(session.meetingNumber || extractMeetingNumber(session.meetingUrl))}">
+                <span class="help meeting-help">概览图只显示会议号，文字通知保留入会链接。</span>
               </div>
               <div class="field session-mode-field" id="sesVenueField" style="display:${modeValue === "线下" ? "block" : "none"}">
                 <label>面试地点</label>
@@ -4562,6 +4591,7 @@ window.SEED_DATA = {
     target.time = `${start}-${end}`;
     target.mode = $("#sesMode")?.value || target.mode;
     target.meetingUrl = $("#sesMeetingUrl")?.value.trim() || "";
+    target.meetingNumber = extractMeetingNumber($("#sesMeetingNumber")?.value) || extractMeetingNumber(target.meetingUrl);
     target.location = $("#sesLocation")?.value.trim() || "";
     target.candidates = $("#sesCandidates")?.value || "";
     target.status = $("#sesStatus")?.value || target.status;
@@ -4591,6 +4621,7 @@ window.SEED_DATA = {
     session.time = `${timeStart}-${timeEnd}`;
     session.mode = $("#sesMode").value.trim() || "腾讯会议";
     session.meetingUrl = $("#sesMeetingUrl")?.value.trim() || "";
+    session.meetingNumber = extractMeetingNumber($("#sesMeetingNumber")?.value) || extractMeetingNumber(session.meetingUrl);
     session.location = $("#sesLocation")?.value.trim() || "";
     session.status = $("#sesStatus").value;
     correctFutureStatus(session);

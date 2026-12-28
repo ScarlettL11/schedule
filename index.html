@@ -2391,6 +2391,27 @@ window.SEED_DATA = {
     return selected;
   }
 
+  function postponedPanel(session) {
+    if (session.status !== "待安排") return null;
+    const key = x => String(x.candidates || "").replace(/\s+/g,"");
+    if (!key(session)) return null;
+    if (session.rescheduledPanel && key(session.rescheduledPanel) === key(session)) return session.rescheduledPanel;
+    const matches = x => x.id !== session.id && x.date <= session.date && key(x) === key(session);
+    const current = new Map(state.sessions.map(x=>[x.id,x]));
+    const candidates = state.sessions.filter(x=>matches(x) && x.status==="已取消");
+    for (const e of state.changeHistory || []) {
+      for (const x of e.before?.sessions || []) {
+        if (matches(x) && !current.has(x.id)) {
+          candidates.push(x);
+          current.set(x.id,x);
+        }
+      }
+    }
+    const prev = sortSessionsDesc(candidates.filter(x=>x.interviewers?.some(iv=>iv.personId)))[0];
+    if (!prev || state.sessions.some(x=>matches(x) && x.status!=="已取消" && x.date>=prev.date)) return null;
+    return {id:prev.id,date:prev.date,candidates:prev.candidates,hostId:prev.hostId,hostName:prev.hostName,interviewers:deepClone(prev.interviewers)};
+  }
+
   function fillSession(sessionOrId) {
     const session = typeof sessionOrId === "string" ? state.sessions.find((s) => s.id === sessionOrId) : sessionOrId;
     if (!session || session.status === "已取消") return { filled: 0, warnings: [] };
@@ -2399,6 +2420,26 @@ window.SEED_DATA = {
     const lockedAll = (session.interviewers || []).filter((iv) => iv.locked);
     const slots = Math.max(1, state.settings.interviewersPerSession || 5, lockedAll.length);
     const existing = lockedAll.slice(0, slots);
+    const previous = postponedPanel(session);
+    let keepHost = false;
+    if (previous) {
+      session.rescheduledPanel = previous;
+      for (const iv of previous.interviewers) {
+        if (!iv.personId || iv.slot >= slots || existing.some(x=>x.slot===iv.slot || x.personId===iv.personId)) continue;
+        const dept = state.departments.find(d=>d.people.some(p=>p.id===iv.personId));
+        const person = dept?.people.find(p=>p.id===iv.personId);
+        if (!person || !personAvailable(person,session.date) || existing.some(x=>x.deptId===dept.id)) continue;
+        const quota = roleType(person)==="head" ? state.settings.headsPerSession : state.settings.assistantsPerSession;
+        if (existing.filter(x=>findPerson(x.personId)?.role===person.role).length>=quota) continue;
+        existing.push({...iv,locked:false,deptId:dept.id,deptNameSnapshot:dept.name,personNameSnapshot:person.name,roleSnapshot:person.role});
+      }
+      const host = state.hosts.find(h=>h.id===previous.hostId || (!previous.hostId && h.name===previous.hostName));
+      if (host && hostAvailable(host,session.date) && !session.hostManual) {
+        session.hostId=host.id;
+        session.hostName="";
+        keepHost=true;
+      }
+    }
     const need = Math.max(0, slots - existing.length);
     const warnings = [];
     const lockedDepts = new Set(existing.map((iv) => iv.deptId).filter(Boolean));
@@ -2419,7 +2460,7 @@ window.SEED_DATA = {
     }
     session.interviewers = [...existing, ...nextSlots].sort((a, b) => a.slot - b.slot);
 
-    if (state.settings.hostPerSession) {
+    if (state.settings.hostPerSession && !keepHost) {
       const used = new Set(session.interviewers.map((iv) => iv.personId).filter(Boolean));
       if (session.hostName) {
         const existingHost = state.hosts.find((h) => h.name === session.hostName);

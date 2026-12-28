@@ -3252,6 +3252,10 @@ window.SEED_DATA = {
         </div>
       </div>
     `);
+    const preview = renderOverviewCanvas(noticeSnapshot);
+    preview.style.cssText = "width:100%;display:block;margin-top:10px";
+    preview.setAttribute("aria-label","场次概览预览，面试地点：" + interviewPlace(noticeSnapshot));
+    $('#modalRoot [data-action="export-session-image"]').after(preview);
   }
 
   function nextGroupDeadline() {
@@ -3350,7 +3354,7 @@ window.SEED_DATA = {
     ta.remove();
   }
 
-  function downloadSessionOverviewImage(session, copyNoticeText = null) {
+  function renderOverviewCanvas(session) {
     if (!session) return;
     const scale = 2;
     const width = 1680;
@@ -3383,7 +3387,8 @@ window.SEED_DATA = {
     const cardX = outer;
     const cardY = outer;
     const cardW = width - outer * 2;
-    const titleH = 72;
+    const placeLines = textLines(interviewPlace(session), cardW - 630, 23, 600);
+    const titleH = Math.max(76, 32 + placeLines.length * 30);
     const labelsH = 42;
     const columns = [
       { key: "date", label: "日期", width: 225 },
@@ -3414,8 +3419,7 @@ window.SEED_DATA = {
     const hostLines = textLines(hostDisplayName(session) || "待定", columns[4].width - cellPad * 2, 19, 600);
     const contentHeight = Math.max(dateLines.length, timeLines.length, candidateLines.length, hostLines.length, chipBlockHeight / lineHeight, 1) * lineHeight;
     const rowH = Math.max(96, contentHeight + 30);
-    const placeLines = textLines(interviewPlace(session), cardW - 170, 19, 600);
-    const cardH = titleH + labelsH + rowH + 26 + placeLines.length * lineHeight;
+    const cardH = titleH + labelsH + rowH;
     const height = cardY + cardH + outer;
     const canvas = document.createElement("canvas");
     canvas.width = width * scale;
@@ -3495,16 +3499,14 @@ window.SEED_DATA = {
     });
 
     const dataY = labelsY + labelsH;
-    const placeY = dataY + rowH;
     ctx.save();
-    ctx.fillStyle = "#eee4db";
-    ctx.fillRect(cardX + 18, placeY, cardW - 36, 1);
-    ctx.fillStyle = "#8a7366";
-    ctx.font = `600 16px ${font}`;
-    ctx.fillText("面试地点", cardX + 34, placeY + 26);
-    ctx.font = `600 19px ${font}`;
-    ctx.fillStyle = "#382820";
-    placeLines.forEach((line,n)=>ctx.fillText(line,cardX + 132,placeY + 26 + n * lineHeight));
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#b93820";
+    ctx.font = `700 20px ${font}`;
+    ctx.fillText("面试地点", cardX + 300, cardY + titleH / 2);
+    ctx.fillStyle = "#34251f";
+    ctx.font = `600 23px ${font}`;
+    placeLines.forEach((line,n)=>ctx.fillText(line,cardX + 405,cardY + titleH / 2 + (n - (placeLines.length - 1)/2) * 30));
     ctx.restore();
     const centerY = dataY + rowH / 2;
     const drawLines = (lines, x, color, fontSize = 19, weight = 500) => {
@@ -3555,6 +3557,11 @@ window.SEED_DATA = {
     colX += columns[3].width;
     drawLines(hostLines, colX + cellPad, "#49372e", 19, 600);
 
+    return canvas;
+  }
+
+  function downloadSessionOverviewImage(session, copyNoticeText = null) {
+    const canvas = renderOverviewCanvas(session);
     const blobPromise = new Promise((resolve, reject) => {
       canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("图片生成失败")), "image/png");
     });

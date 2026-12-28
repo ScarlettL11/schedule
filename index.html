@@ -3243,7 +3243,7 @@ window.SEED_DATA = {
   function openNoticeTemplateModal(session) {
     noticeSnapshot = deepClone(session);
     const templates = [
-      ["interviewer", "给面试官", "复制通知文字和本场概览图"],
+      ["interviewer", "给面试官", "复制通知和含地点或会议号的面试官配图"],
       ["candidate", "给应聘者", "应聘者通知模板，含时间、地点、温馨提示"],
       ["group", "给职能群", "复制图文，均不含面试地点或会议号"],
     ];
@@ -3272,15 +3272,15 @@ window.SEED_DATA = {
             </div>
             <button class="btn primary" style="width:100%;justify-content:flex-start;height:auto;padding:12px 14px;margin-top:14px" data-action="export-session-image" data-id="${esc(session.id)}">
               <i data-lucide="image"></i>
-              <div style="text-align:left"><strong>导出场次概览图片</strong><div style="font-size:12px;margin-top:2px;opacity:.78">包含日期、时间、面试形式、地点或会议号、面试官和主持人</div></div>
+              <div style="text-align:left"><strong>导出职能群概览图</strong><div style="font-size:12px;margin-top:2px;opacity:.78">日期、时间、竞聘人员、面试形式、面试官和主持人</div></div>
             </button>
           </div>
         </div>
       </div>
     `);
-    const preview = renderOverviewCanvas(noticeSnapshot);
+    const preview = renderOverviewCanvas(noticeSnapshot, "group");
     preview.style.cssText = "width:100%;display:block;margin-top:10px";
-    preview.setAttribute("aria-label",(noticeSnapshot.mode === "线下" ? "面试地点：" : "会议号：") + imageVenue(noticeSnapshot));
+    preview.setAttribute("aria-label","职能群场次概览图");
     $('#modalRoot [data-action="export-session-image"]').after(preview);
   }
 
@@ -3413,7 +3413,7 @@ window.SEED_DATA = {
     const cardX = outer;
     const cardY = outer;
     const cardW = width - outer * 2;
-    const placeLines = audience === "group" ? [] : textLines(imageVenue(session), cardW - 630, 23, 600);
+    const placeLines = audience === "interviewer" ? textLines(imageVenue(session), cardW - 630, 23, 600) : [];
     const titleH = Math.max(76, 32 + placeLines.length * 30);
     const labelsH = 42;
     const columns = [
@@ -3484,7 +3484,7 @@ window.SEED_DATA = {
     ctx.fillText("总部竞聘 · 面试安排", cardX + 48, cardY + 52);
 
     const mode = (session.mode || "待定").trim();
-    const modeLabel = mode === "腾讯会议" ? "线上 · 腾讯会议" : mode === "线下" ? "线下竞聘" : mode;
+    const modeLabel = audience === "group" ? (mode.includes("线下") ? "线下" : "线上") : mode === "腾讯会议" ? "线上 · 腾讯会议" : mode === "线下" ? "线下竞聘" : mode;
     ctx.font = `600 16px ${font}`;
     const badgeW = Math.max(124, measure.measureText(modeLabel).width + 30);
     const badgeX = cardX + cardW - 28 - badgeW;
@@ -5496,7 +5496,7 @@ window.SEED_DATA = {
     }
     if (action === "export-session-image") {
       const session = id === "new" ? draftSession : state.sessions.find((s) => s.id === id);
-      if (session) downloadSessionOverviewImage(noticeSnapshot || session);
+      if (session) downloadSessionOverviewImage(noticeSnapshot || session, null, "group");
       return;
     }
     if (action === "open-candidate-doc") {

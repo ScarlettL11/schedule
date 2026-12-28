@@ -2343,11 +2343,43 @@ window.SEED_DATA = {
 
     const headResult = pickFromQueue(headQueue, 0, "head", headQuota - headsUsed);
     const assistantResult = pickFromQueue(assistantQueue, 0, "assistant", assistantQuota - assistantsUsed);
-    if (assistantResult.picked.length < assistantQuota - assistantsUsed) {
-      const missing = assistantQuota - assistantsUsed - assistantResult.picked.length;
-      const fallback = pickFromQueue(assistantQueue, assistantResult.nextIndex, "assistant", missing, true);
-      assistantResult.picked.push(...fallback.picked);
-      assistantResult.nextIndex = fallback.nextIndex;
+    // Keep the normal rotation when it fits. Otherwise reconsider earlier role choices.
+    if (selected.length + headResult.picked.length + assistantResult.picked.length < count) {
+      const headsNeeded = headQuota - lockedRoles.filter(r => r === "中心负责人").length;
+      const assistantsNeeded = assistantQuota - lockedRoles.filter(r => r === "助理").length;
+      const choices = (queue, role) => queue
+        .filter(d => d.id !== "gaojixiao" || departmentDueForSession(d, session))
+        .map(dept => ({dept, person:pickPersonForDeptRole(dept, session, excludedPersons, role), orderIndex:deptIndexMap.get(dept.id)}))
+        .filter(x => x.person);
+      const assistants = choices(assistantQueue, "assistant");
+      const heads = choices(headQueue, "head");
+      const online = !/线下|现场|会议室/.test(session.mode || "");
+      if (online && assistantsNeeded > 0) {
+        const finance = assistants.find(x => x.dept.id === "jicai");
+        const li = jicaiDept?.people.find(p => p.name === "李小君" && personAvailable(p,session.date) && !excludedPersons.has(p.id));
+        if (li && finance) finance.person = li;
+        else if (li) assistants.unshift({dept:jicaiDept,person:li,orderIndex:deptIndexMap.get("jicai")});
+      }
+      const plan = [];
+      const centers = new Set(excludedDeptSet), people = new Set(excludedPersons);
+      function search(a,h,start,requireFinance) {
+        if (!a && !h) return !requireFinance || centers.has("jicai");
+        const pool = a ? assistants : heads;
+        for (let k=start;k<pool.length;k++) {
+          const entry = pool[k], did=entry.dept.id, pid=entry.person.id;
+          if (centers.has(did) || people.has(pid)) continue;
+          if (requireFinance && online && assistantsNeeded && did==="jicai" && !a && assistants.some(x=>x.person.name==="李小君")) continue;
+          centers.add(did); people.add(pid); plan.push(entry);
+          if (search(a ? a-1 : 0, a ? h : h-1, a===1 ? 0 : k+1,requireFinance)) return true;
+          plan.pop(); centers.delete(did); people.delete(pid);
+        }
+        return false;
+      }
+      if (headsNeeded>=0 && assistantsNeeded>=0 && headsNeeded+assistantsNeeded===count &&
+          (search(assistantsNeeded,headsNeeded,0,true) || search(assistantsNeeded,headsNeeded,0,false))) {
+        if (warnings) warnings.length=0;
+        return plan.sort((x,y)=>Number(y.dept.id==="jicai")-Number(x.dept.id==="jicai"));
+      }
     }
     state.cursors.headIndex = (headIdx + headResult.nextIndex) % Math.max(1, headDepts.length);
     state.cursors.assistantIndex = (assistantIdx + assistantResult.nextIndex) % Math.max(1, assistantDepts.length);
@@ -2408,7 +2440,7 @@ window.SEED_DATA = {
       else if (!session.organizerId) warnings.push("组织实施人池无人可用，请补充人员");
     }
     state.cursors = cursorsBeforeFill;
-    return { filled: picked.length, warnings };
+    return { filled: session.interviewers.filter(iv=>iv.personId).length, warnings };
   }
 
   function fillUpcoming() {
@@ -5388,7 +5420,7 @@ window.SEED_DATA = {
         const result = fillSession(draftSession);
         state.sessions = state.sessions.filter((s) => s.id !== draftSession.id);
         reopenSessionModalPreservingScroll("new", previousBackdrop);
-        showToast(`已排 ${result.filled} 人`, result.warnings.length ? "warn" : "ok");
+        showToast([`已排 ${result.filled} 人`, ...result.warnings.filter(w=>w.startsWith("还差"))].join("，"), result.warnings.length ? "warn" : "ok");
         return;
       }
       const session = state.sessions.find((s) => s.id === id);
@@ -5403,7 +5435,7 @@ window.SEED_DATA = {
         closeModal();
         saveAndRender();
       }
-      showToast(`已排 ${result.filled} 人`, result.warnings.length ? "warn" : "ok");
+      showToast([`已排 ${result.filled} 人`, ...result.warnings.filter(w=>w.startsWith("还差"))].join("，"), result.warnings.length ? "warn" : "ok");
       return;
     }
     if (action === "save-session") { saveSessionFromModal(); return; }

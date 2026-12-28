@@ -2888,8 +2888,8 @@ window.SEED_DATA = {
     const exportData=(data,label)=>downloadFile("竞聘备份-"+label+".json",JSON.stringify(bareData(data),null,2),"application/json");
     if(offline?.data) $("#downloadOffline").onclick=()=>exportData(offline.data,"草稿-"+Date.parse(offline.savedAt));
     $("#downloadCurrent").onclick=()=>exportData(state,Date.now());
-    $("[data-backup]").forEach(b=>b.onclick=()=>{const e=entries[b.dataset.backup];exportData(e.before,Date.parse(e.at));});
-    $("[data-restore]").forEach(b=>b.onclick=async()=>{
+    $$("[data-backup]").forEach(b=>b.onclick=()=>{const e=entries[b.dataset.backup];exportData(e.before,Date.parse(e.at));});
+    $$("[data-restore]").forEach(b=>b.onclick=async()=>{
       const entry=entries[b.dataset.restore];
       if(!serverMode||supabaseSaveInFlight||serverSaveTimer)return showToast("请等云端同步正常后再恢复","warn");
       if(!confirm("恢复到“"+entry.summary+"”之前？将替换所有人的排班和设置，当前版本会自动备份。"))return;
@@ -2926,7 +2926,7 @@ window.SEED_DATA = {
       return;
     }
     if($(".slot-lock",row).checked)return showToast("请先解除该席位锁定","warn");
-    const others=$(".slot-row").filter(r=>r!==row);
+    const others=$$(".slot-row").filter(r=>r!==row);
     const used=new Set(others.map(r=>$(".slot-dept",r).value));
     const blocked=new Set([person.id,...others.map(r=>$(".slot-person",r).value)]);
     const role=roleType(person);
@@ -3051,21 +3051,20 @@ window.SEED_DATA = {
     return root;
   }
 
-  function reopenSessionModalPreservingScroll(sessionId, previousBackdrop) {
-    const scrollTop = previousBackdrop ? previousBackdrop.scrollTop : 0;
-    const pageScrollY = window.scrollY;
-    const pageScrollX = window.scrollX;
-    openSessionModal(sessionId);
-    const restoreScroll = () => {
-      const backdrop = $("#modalRoot .modal-backdrop");
-      if (backdrop) backdrop.scrollTop = scrollTop;
-      window.scrollTo({ top: pageScrollY, left: pageScrollX, behavior: "instant" });
-    };
-    restoreScroll();
-    requestAnimationFrame(() => {
-      restoreScroll();
-      requestAnimationFrame(restoreScroll);
+  function updatePanelInPlace(session) {
+    const rows = $$(".slot-row", $("#modalRoot"));
+    const bySlot = new Map(session.interviewers.map(iv => [Number(iv.slot), iv]));
+    rows.forEach((row, index) => {
+      const iv = bySlot.get(index);
+      $(".slot-dept", row).value = iv?.deptId || "";
+      $(".slot-lock", row).checked = !!iv?.locked;
+      $(".reason-info", row).hidden = true;
     });
+    refreshModalSlotPeople();
+    rows.forEach((row, index) => {
+      $(".slot-person", row).value = bySlot.get(index)?.personId || "";
+    });
+    if (session.hostId) $("#sesHost").value = session.hostId;
   }
 
   function closeModal() {
@@ -4481,7 +4480,7 @@ window.SEED_DATA = {
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">
               <h3 style="margin:0;font-size:15px;padding-bottom:8px;border-bottom:1px solid var(--border);flex:1">面试官安排</h3>
               <div style="display:flex;gap:6px">
-                <button class="btn small blue" data-action="fill-session" data-id="${isNew ? "new" : esc(session.id)}"><i data-lucide="wand-2"></i>按规则排班</button>
+                <button type="button" class="btn small blue" data-action="fill-session" data-id="${isNew ? "new" : esc(session.id)}"><i data-lucide="wand-2"></i>按规则排班</button>
               </div>
             </div>
             <div class="slot-list">${rows.join("")}</div>
@@ -4497,7 +4496,7 @@ window.SEED_DATA = {
       </div>
     `);
     refreshModalSlotPeople();
-    $(".slot-row").forEach(row=>row.addEventListener("change",()=>$(".reason-info",row).hidden=true));
+    $$(".slot-row").forEach(row=>row.addEventListener("change",()=>$(".reason-info",row).hidden=true));
   }
 
   function refreshModalSlotPeople() {
@@ -4522,27 +4521,27 @@ window.SEED_DATA = {
     if (window.lucide) window.lucide.createIcons(modal);
   }
 
-  function syncDraftFromModal() {
-    if (!draftSession) return;
-    draftSession.interviewers = $(".slot-row").map((row,slot)=>({slot,deptId:$(".slot-dept",row).value,personId:$(".slot-person",row).value,locked:$(".slot-lock",row).checked}));
-    draftSession.date = $("#sesDate")?.value || draftSession.date;
+  function syncDraftFromModal(target = draftSession) {
+    if (!target) return;
+    target.interviewers = $$(".slot-row").map((row,slot)=>({slot,deptId:$(".slot-dept",row).value,personId:$(".slot-person",row).value,locked:$(".slot-lock",row).checked}));
+    target.date = $("#sesDate")?.value || target.date;
     const start = $("#sesTimeStart")?.value || "14:00";
     const end = $("#sesTimeEnd")?.value || "14:40";
-    draftSession.time = `${start}-${end}`;
-    draftSession.mode = $("#sesMode")?.value || draftSession.mode;
-    draftSession.meetingUrl = $("#sesMeetingUrl")?.value.trim() || "";
-    draftSession.location = $("#sesLocation")?.value.trim() || "";
-    draftSession.candidates = $("#sesCandidates")?.value || "";
-    draftSession.status = $("#sesStatus")?.value || draftSession.status;
-    correctFutureStatus(draftSession);
+    target.time = `${start}-${end}`;
+    target.mode = $("#sesMode")?.value || target.mode;
+    target.meetingUrl = $("#sesMeetingUrl")?.value.trim() || "";
+    target.location = $("#sesLocation")?.value.trim() || "";
+    target.candidates = $("#sesCandidates")?.value || "";
+    target.status = $("#sesStatus")?.value || target.status;
+    correctFutureStatus(target);
     const chosenHost = $("#sesHost")?.value || null;
-    if (chosenHost !== draftSession.hostId) draftSession.hostManual = Boolean(chosenHost);
-    draftSession.hostId = chosenHost;
-    draftSession.notified = $("#sesNotified")?.checked === true;
-    draftSession.formConfirmed = $("#sesFormConfirmed")?.checked === true;
-    draftSession.ticketReady = $("#sesTicketReady")?.checked === true;
-    draftSession.locked = $("#sesLocked")?.checked === true;
-    draftSession.note = $("#sesNote")?.value || "";
+    if (chosenHost !== target.hostId) target.hostManual = Boolean(chosenHost);
+    target.hostId = chosenHost;
+    target.notified = $("#sesNotified")?.checked === true;
+    target.formConfirmed = $("#sesFormConfirmed")?.checked === true;
+    target.ticketReady = $("#sesTicketReady")?.checked === true;
+    target.locked = $("#sesLocked")?.checked === true;
+    target.note = $("#sesNote")?.value || "";
   }
 
   async function saveSessionFromModal() {
@@ -5455,23 +5454,23 @@ window.SEED_DATA = {
     if (action === "fill-session") {
       if (id === "new") {
         if (!draftSession) return;
-        const previousBackdrop = actionEl.closest(".modal-backdrop");
         syncDraftFromModal();
         state.sessions.push(draftSession);
         const result = fillSession(draftSession);
         state.sessions = state.sessions.filter((s) => s.id !== draftSession.id);
-        reopenSessionModalPreservingScroll("new", previousBackdrop);
+        updatePanelInPlace(draftSession);
         showToast([`已排 ${result.filled} 人`, ...result.warnings.filter(w=>w.startsWith("还差"))].join("，"), result.warnings.length ? "warn" : "ok");
         return;
       }
       const session = state.sessions.find((s) => s.id === id);
       if (!session) return;
       if (!sessionUnlocked(session)) { showToast("场次已锁定，请先解锁", "warn"); return; }
-      const previousBackdrop = actionEl.closest(".modal-backdrop");
-      const result = fillSession(session);
       const fromModal = Boolean(actionEl.closest(".modal"));
+      const working = fromModal ? deepClone(session) : session;
+      if (fromModal) syncDraftFromModal(working);
+      const result = fillSession(working);
       if (fromModal) {
-        reopenSessionModalPreservingScroll(id, previousBackdrop);
+        updatePanelInPlace(working);
       } else {
         closeModal();
         saveAndRender();
